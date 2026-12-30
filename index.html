@@ -1,0 +1,178 @@
+<!doctype html>
+<html lang="ja">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+    <meta name="theme-color" content="#0b1020" />
+    <meta name="apple-mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+    <meta name="apple-mobile-web-app-title" content="KotaX Wallet" />
+    <title>KotaX Wallet</title>
+    <link rel="manifest" href="./manifest.json" />
+    <link rel="icon" type="image/png" href="./kotax-icon.png" />
+    <link rel="apple-touch-icon" href="./kotax-icon.png" />
+    <link rel="stylesheet" href="./src/styles.css" />
+  </head>
+  <body>
+    <div class="app-shell">
+      <header class="app-header">
+        <div class="brand">
+          <img src="./kotax-icon.png" alt="KotaX" class="brand-icon" />
+          <div>
+            <h1>KotaX Wallet</h1>
+            <p class="subtitle">Non-Custodial PWA (KTXC) · <span id="app-version">v1.0.0</span></p>
+          </div>
+        </div>
+        <span id="network-badge" class="badge">Mainnet</span>
+      </header>
+
+      <main id="app-root">
+        <section id="view-setup" class="card">
+          <h2>ウォレットを作成 / 復元</h2>
+          <p class="hint">
+            秘密鍵・ニーモニックはこの端末のブラウザ内のみで処理され、サーバーへ一切送信されません。
+          </p>
+
+          <div class="tabs">
+            <button type="button" class="tab-btn active" data-tab="create">新規作成</button>
+            <button type="button" class="tab-btn" data-tab="mnemonic">ニーモニック復元</button>
+            <button type="button" class="tab-btn" data-tab="wif">WIF インポート</button>
+          </div>
+
+          <div id="tab-create" class="tab-panel">
+            <div class="row">
+              <button type="button" id="btn-generate-mnemonic" class="btn secondary">
+                12ワードのニーモニックを生成
+              </button>
+              <button type="button" id="btn-copy-mnemonic" class="btn ghost small" disabled>
+                ニーモニックをコピー
+              </button>
+            </div>
+            <textarea id="create-mnemonic-out" readonly rows="3" placeholder="生成されたニーモニックがここに表示されます"></textarea>
+            <p id="create-copy-status" class="status-text"></p>
+            <p class="warn-text">
+              ⚠️ この12ワードは必ず紙等に控えて保管してください。紛失すると資産を復元できません。
+            </p>
+          </div>
+
+          <div id="tab-mnemonic" class="tab-panel hidden">
+            <label for="import-mnemonic">BIP39 ニーモニック（12 / 24 ワード）</label>
+            <textarea id="import-mnemonic" rows="3" placeholder="word1 word2 ..."></textarea>
+          </div>
+
+          <div id="tab-wif" class="tab-panel hidden">
+            <label for="import-wif">WIF 秘密鍵（KotaX Mainnet）</label>
+            <input id="import-wif" type="password" autocomplete="off" placeholder="S..." />
+          </div>
+
+          <div class="field">
+            <label for="setup-password">ローカル暗号化パスフレーズ（6文字以上）</label>
+            <input id="setup-password" type="password" autocomplete="new-password" placeholder="AES-256-GCM でブラウザ保存" />
+          </div>
+
+          <button type="button" id="btn-save-wallet" class="btn primary">
+            暗号化して保存して開始
+          </button>
+          <p id="setup-error" class="error-text"></p>
+        </section>
+
+        <section id="view-unlock" class="card hidden">
+          <h2>ウォレットをロック解除</h2>
+          <p class="hint">保存アドレス: <code id="locked-address">-</code></p>
+          <div class="field">
+            <label for="unlock-password">パスフレーズ</label>
+            <input id="unlock-password" type="password" autocomplete="current-password" placeholder="パスフレーズを入力" />
+          </div>
+          <div class="row">
+            <button type="button" id="btn-unlock" class="btn primary">ロック解除</button>
+            <button type="button" id="btn-reset-vault" class="btn danger">データ消去</button>
+          </div>
+          <p id="unlock-error" class="error-text"></p>
+        </section>
+
+        <section id="view-wallet" class="hidden">
+          <div class="card">
+            <div class="row space-between">
+              <span class="label">受取アドレス (KTXC)</span>
+              <button type="button" id="btn-lock" class="btn ghost small">ロック</button>
+            </div>
+            <div class="address-box">
+              <code id="wallet-address">-</code>
+              <button type="button" id="btn-copy-address" class="btn secondary small">コピー</button>
+              <button type="button" id="btn-toggle-qr" class="btn ghost small">QR</button>
+            </div>
+            <div id="receive-qr-box" class="qr-box hidden">
+              <canvas id="receive-qr-canvas"></canvas>
+              <p class="hint" style="margin: 8px 0 0;">このアドレスの受取用 QR コード（端末内生成）</p>
+            </div>
+
+            <div class="balance-area">
+              <div class="label">利用可能残高</div>
+              <div class="balance-value"><span id="balance-ktxc">0</span> <small>KTXC</small></div>
+              <div class="sub-balance" id="balance-meta">未確認・未成熟を含むUTXO: 0件</div>
+            </div>
+
+            <div class="row">
+              <button type="button" id="btn-refresh" class="btn secondary">残高・UTXO 更新</button>
+              <a id="link-explorer" class="btn ghost" target="_blank" rel="noopener noreferrer">Explorer で見る</a>
+            </div>
+            <p id="wallet-status" class="status-text"></p>
+          </div>
+
+          <div class="card">
+            <h2>送金 (P2PKH ローカル署名)</h2>
+            <div class="field">
+              <label for="send-to">送金先アドレス（K... / L...）</label>
+              <div class="input-with-btn">
+                <input id="send-to" type="text" autocomplete="off" placeholder="K..." />
+                <button type="button" id="btn-scan-qr" class="btn secondary small">QR読取</button>
+              </div>
+              <div id="qr-scanner-box" class="scanner-box hidden">
+                <video id="qr-video" playsinline muted></video>
+                <div class="row space-between" style="margin-top: 8px;">
+                  <span id="qr-scan-status" class="status-text" style="margin: 0;">カメラに QR コードを映してください</span>
+                  <button type="button" id="btn-stop-qr" class="btn ghost small">閉じる</button>
+                </div>
+              </div>
+            </div>
+            <div class="field">
+              <label for="send-amount">送金額 (KTXC)</label>
+              <input id="send-amount" type="text" inputmode="decimal" placeholder="0.01" />
+            </div>
+            <div class="row">
+              <button type="button" id="btn-build-tx" class="btn secondary">署名して確認</button>
+              <button type="button" id="btn-broadcast-tx" class="btn primary" disabled>ブロードキャスト</button>
+            </div>
+            <div id="tx-preview" class="preview-box hidden"></div>
+            <p id="send-error" class="error-text"></p>
+            <p id="send-success" class="success-text"></p>
+          </div>
+
+          <div class="card">
+            <h2>UTXO 一覧</h2>
+            <div id="utxo-list" class="utxo-list">まだ取得していません。</div>
+          </div>
+
+          <div class="card">
+            <h2>設定・バックアップ</h2>
+            <div class="field">
+              <label for="api-base">API ベース URL（`ukkey3-explorer`）</label>
+              <input id="api-base" type="url" value="https://explorer.ukkey3.space/kotax" />
+            </div>
+            <div class="row">
+              <button type="button" id="btn-save-api" class="btn secondary small">API URL 保存</button>
+              <button type="button" id="btn-reveal-secret" class="btn danger small">秘密情報を表示</button>
+            </div>
+            <div id="secret-actions" class="row hidden" style="margin-top: 8px;">
+              <button type="button" id="btn-copy-wif" class="btn ghost small">WIF をコピー</button>
+              <button type="button" id="btn-copy-backup-mnemonic" class="btn ghost small hidden">ニーモニックをコピー</button>
+            </div>
+            <pre id="secret-box" class="secret-box hidden"></pre>
+          </div>
+        </section>
+      </main>
+    </div>
+
+    <script type="module" src="./src/main.js"></script>
+  </body>
+</html>

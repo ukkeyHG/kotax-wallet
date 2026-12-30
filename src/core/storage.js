@@ -63,10 +63,7 @@ export async function saveEncryptedVault(payload, password) {
   }
   const salt = crypto.getRandomValues(new Uint8Array(16));
   const iv = crypto.getRandomValues(new Uint8Array(12));
-  const iterations = Number.isInteger(record.iter) && record.iter > 0
-    ? record.iter
-    : PBKDF2_ITERATIONS;
-  const key = await deriveKey(password, salt, iterations);
+  const key = await deriveKey(password, salt, PBKDF2_ITERATIONS);
   const encoded = new TextEncoder().encode(JSON.stringify(payload));
   const cipher = await crypto.subtle.encrypt({ name: 'AES-GCM', iv }, key, encoded);
 

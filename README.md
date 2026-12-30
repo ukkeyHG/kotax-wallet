@@ -1,6 +1,6 @@
 # KotaX Core (KTXC) Non-Custodial PWA Wallet
 
-A lightweight, pure-JS, non-custodial Progressive Web App (PWA) wallet (**v1.0.0**) for **KotaX Core (`KTXC`)**.
+A lightweight, pure-JS, non-custodial Progressive Web App (PWA) wallet (**v1.0.1**) for **KotaX Core (`KTXC`)**.
 
 - Works on **iOS / Android / PC** from a single codebase
 - **Zero WASM** (`@scure/bip39`, `@scure/bip32`, `@noble/secp256k1`, `@noble/hashes`, `@scure/base`)

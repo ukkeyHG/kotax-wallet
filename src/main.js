@@ -9,6 +9,7 @@ import {
 } from './core/keys.js';
 import {
   buildAndSignP2pkhTx,
+  isUtxoSpendable,
   ktxcToSat,
   partitionUtxosByMaturity,
   satToKtxc,
@@ -175,7 +176,7 @@ async function refreshUtxos() {
 
     setText('balance-ktxc', satToKtxc(spendableSat));
     const immatureText = immature.length > 0
-      ? ` / 未確認・未成熟(${net.coinbaseMaturity}確認未満): ${satToKtxc(immatureSat)} KTXC (${immature.length}件)`
+      ? ` / 未確認・未成熟: ${satToKtxc(immatureSat)} KTXC (${immature.length}件)`
       : '';
     setText(
       'balance-meta',
@@ -200,10 +201,10 @@ function renderUtxoList(utxos) {
   const sorted = [...utxos].sort((a, b) => (a.confirmations ?? 0) - (b.confirmations ?? 0));
   const limit = 20;
   for (const u of sorted.slice(0, limit)) {
-    const isImmature = u.confirmations != null && Number(u.confirmations) < net.coinbaseMaturity;
+    const isBlocked = !isUtxoSpendable(u, NETWORK_ID);
     const item = document.createElement('div');
-    item.className = isImmature ? 'utxo-item immature' : 'utxo-item';
-    const badge = isImmature ? ' [未成熟]' : '';
+    item.className = isBlocked ? 'utxo-item immature' : 'utxo-item';
+    const badge = isBlocked ? (u.coinbase === false ? ' [未確認]' : ' [未成熟]') : '';
     item.textContent = `${u.txid.slice(0, 12)}...:${u.vout} | ${satToKtxc(u.satoshis)} KTXC | ${u.confirmations ?? '?'} conf${badge}`;
     container.appendChild(item);
   }

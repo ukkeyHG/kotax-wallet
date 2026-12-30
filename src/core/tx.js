@@ -120,16 +120,30 @@ export function satToKtxc(sat) {
 }
 
 /**
- * Split UTXOs into spendable (confirmations >= coinbaseMaturity) and immature/unconfirmed.
- * If confirmations is omitted (e.g. offline tests), treat as spendable.
+ * Determine whether a single UTXO is spendable.
+ * - If confirmations is omitted (e.g. offline tests), treat as spendable.
+ * - If coinbase === false (regular tx / change output), allow after minRegularConfirmations (default: 1).
+ * - If coinbase === true or unknown (legacy API fallback), require coinbaseMaturity (101).
  */
-export function partitionUtxosByMaturity(utxos, networkId = 'mainnet') {
+export function isUtxoSpendable(utxo, networkId = 'mainnet', { minRegularConfirmations = 1 } = {}) {
+  if (utxo.confirmations == null) return true;
   const net = getNetwork(networkId);
+  const conf = Number(utxo.confirmations);
+  if (utxo.coinbase === false) {
+    return conf >= minRegularConfirmations;
+  }
+  return conf >= net.coinbaseMaturity;
+}
+
+/**
+ * Split UTXOs into spendable and immature/unconfirmed.
+ */
+export function partitionUtxosByMaturity(utxos, networkId = 'mainnet', options = {}) {
   const spendable = [];
   const immature = [];
 
   for (const u of utxos || []) {
-    if (u.confirmations == null || Number(u.confirmations) >= net.coinbaseMaturity) {
+    if (isUtxoSpendable(u, networkId, options)) {
       spendable.push(u);
     } else {
       immature.push(u);

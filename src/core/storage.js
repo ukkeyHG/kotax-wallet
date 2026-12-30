@@ -22,7 +22,8 @@ function base64ToBytes(b64) {
   return bytes;
 }
 
-async function deriveKey(password, salt) {
+async function deriveKey(password, salt, iterations = PBKDF2_ITERATIONS) {
+  const iter = Number.isInteger(iterations) && iterations > 0 ? iterations : PBKDF2_ITERATIONS;
   const enc = new TextEncoder();
   const baseKey = await crypto.subtle.importKey(
     'raw',
@@ -35,7 +36,7 @@ async function deriveKey(password, salt) {
     {
       name: 'PBKDF2',
       salt,
-      iterations: PBKDF2_ITERATIONS,
+      iterations: iter,
       hash: 'SHA-256',
     },
     baseKey,
@@ -62,7 +63,10 @@ export async function saveEncryptedVault(payload, password) {
   }
   const salt = crypto.getRandomValues(new Uint8Array(16));
   const iv = crypto.getRandomValues(new Uint8Array(12));
-  const key = await deriveKey(password, salt);
+  const iterations = Number.isInteger(record.iter) && record.iter > 0
+    ? record.iter
+    : PBKDF2_ITERATIONS;
+  const key = await deriveKey(password, salt, iterations);
   const encoded = new TextEncoder().encode(JSON.stringify(payload));
   const cipher = await crypto.subtle.encrypt({ name: 'AES-GCM', iv }, key, encoded);
 
@@ -104,7 +108,10 @@ export async function unlockEncryptedVault(password) {
   const salt = base64ToBytes(record.salt);
   const iv = base64ToBytes(record.iv);
   const ct = base64ToBytes(record.ct);
-  const key = await deriveKey(password, salt);
+  const iterations = Number.isInteger(record.iter) && record.iter > 0
+    ? record.iter
+    : PBKDF2_ITERATIONS;
+  const key = await deriveKey(password, salt, iterations);
 
   try {
     const plain = await crypto.subtle.decrypt({ name: 'AES-GCM', iv }, key, ct);

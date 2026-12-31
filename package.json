@@ -1,6 +1,6 @@
 {
   "name": "kotax-pwa-wallet",
-  "version": "1.0.1",
+  "version": "1.0.2",
   "private": true,
   "type": "module",
   "description": "Non-custodial PWA Wallet prototype for KotaX Core (KTXC)",

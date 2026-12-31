@@ -1,3 +1,5 @@
+import { t } from './i18n.js';
+
 /**
  * Browser-local encrypted wallet vault using Web Crypto API (PBKDF2 + AES-256-GCM).
  * Secrets are NEVER sent to any server.
@@ -59,7 +61,7 @@ export function clearVault() {
  */
 export async function saveEncryptedVault(payload, password) {
   if (!password || password.length < 6) {
-    throw new Error('パスフレーズは6文字以上で設定してください。');
+    throw new Error(t('err_password_short'));
   }
   const salt = crypto.getRandomValues(new Uint8Array(16));
   const iv = crypto.getRandomValues(new Uint8Array(12));
@@ -99,7 +101,7 @@ export function getSavedVaultMeta() {
 export async function unlockEncryptedVault(password) {
   const raw = localStorage.getItem(STORAGE_KEY);
   if (!raw) {
-    throw new Error('保存されたウォレットがありません。');
+    throw new Error(t('err_no_vault'));
   }
   const record = JSON.parse(raw);
   const salt = base64ToBytes(record.salt);
@@ -114,6 +116,6 @@ export async function unlockEncryptedVault(password) {
     const plain = await crypto.subtle.decrypt({ name: 'AES-GCM', iv }, key, ct);
     return JSON.parse(new TextDecoder().decode(plain));
   } catch {
-    throw new Error('パスフレーズが正しくありません。');
+    throw new Error(t('err_wrong_password'));
   }
 }

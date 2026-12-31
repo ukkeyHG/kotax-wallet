@@ -14,7 +14,6 @@ import {
   partitionUtxosByMaturity,
   satToKtxc,
 } from './core/tx.js';
-import { getNetwork } from './core/network.js';
 import {
   clearVault,
   getSavedVaultMeta,
@@ -22,6 +21,7 @@ import {
   saveEncryptedVault,
   unlockEncryptedVault,
 } from './core/storage.js';
+import { getLang, setLang, t } from './core/i18n.js';
 
 const API_BASE_KEY = 'kotax_pwa_wallet_api_base';
 const DEFAULT_API_BASE = 'https://explorer.ukkey3.space/kotax';
@@ -30,6 +30,8 @@ const NETWORK_ID = 'mainnet';
 let activeTab = 'create';
 let activeWallet = null; // { source, secret, address, privateKey, publicKey, wif, path }
 let currentUtxos = [];
+let lastBlockHeight = null;
+let hasFetchedUtxos = false;
 let pendingTx = null;
 let qrStream = null;
 let qrRafId = null;
@@ -58,7 +60,7 @@ function stopQrScanner() {
     qrRafId = null;
   }
   if (qrStream) {
-    qrStream.getTracks().forEach((t) => t.stop());
+    qrStream.getTracks().forEach((track) => track.stop());
     qrStream = null;
   }
   const video = $('qr-video');
@@ -90,13 +92,13 @@ function parsePaymentQr(rawText) {
 async function startQrScanner() {
   setText('send-error', '');
   if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
-    setText('send-error', 'このブラウザはカメラ QR 読取に対応していません。');
+    setText('send-error', t('err_qr_unsupported'));
     return;
   }
 
   stopQrScanner();
   $('qr-scanner-box').classList.remove('hidden');
-  setText('qr-scan-status', 'カメラを起動中...');
+  setText('qr-scan-status', t('msg_qr_starting'));
 
   try {
     qrStream = await navigator.mediaDevices.getUserMedia({
@@ -106,7 +108,7 @@ async function startQrScanner() {
     const video = $('qr-video');
     video.srcObject = qrStream;
     await video.play();
-    setText('qr-scan-status', 'カメラに QR コードを映してください');
+    setText('qr-scan-status', t('qr_scan_prompt'));
 
     const scanFrame = () => {
       if (!qrStream) return;
@@ -123,11 +125,11 @@ async function startQrScanner() {
           if (parsed && isValidAddress(parsed.address, NETWORK_ID)) {
             $('send-to').value = parsed.address;
             if (parsed.amount) $('send-amount').value = parsed.amount;
-            setText('send-success', `QR を読み取りました: ${parsed.address}`);
+            setText('send-success', t('msg_qr_scanned', { address: parsed.address }));
             stopQrScanner();
             return;
           }
-          setText('qr-scan-status', 'KotaX のアドレスではない QR です。別の QR を映してください。');
+          setText('qr-scan-status', t('msg_qr_not_kotax'));
         }
       }
       qrRafId = requestAnimationFrame(scanFrame);
@@ -135,8 +137,51 @@ async function startQrScanner() {
     qrRafId = requestAnimationFrame(scanFrame);
   } catch (err) {
     stopQrScanner();
-    setText('send-error', `カメラを起動できませんでした: ${err.message}`);
+    setText('send-error', t('err_qr_camera', { error: err.message }));
   }
+}
+
+function renderBalanceMeta() {
+  const { spendable, immature } = partitionUtxosByMaturity(currentUtxos, NETWORK_ID);
+  const spendableSat = spendable.reduce((sum, u) => sum + BigInt(u.satoshis || 0), 0n);
+  const immatureSat = immature.reduce((sum, u) => sum + BigInt(u.satoshis || 0), 0n);
+
+  setText('balance-ktxc', satToKtxc(spendableSat));
+  const immatureText = immature.length > 0
+    ? t('msg_balance_immature', { amount: satToKtxc(immatureSat), count: immature.length })
+    : '';
+  setText(
+    'balance-meta',
+    t('msg_balance_meta', {
+      spendable: spendable.length,
+      immature: immatureText,
+      height: lastBlockHeight ?? '-',
+    })
+  );
+}
+
+function renderTxPreview() {
+  if (!pendingTx) return;
+  $('tx-preview').classList.remove('hidden');
+  $('tx-preview').textContent = t('preview_tx', {
+    txid: pendingTx.txid,
+    amount: satToKtxc(pendingTx.amountSat),
+    fee: satToKtxc(pendingTx.feeSat),
+    size: pendingTx.sizeBytes,
+    change: satToKtxc(pendingTx.changeSat),
+    inputs: pendingTx.inputs.length,
+  });
+}
+
+function renderSecretBox() {
+  if (!activeWallet) return;
+  const lines = [t('secret_source', { source: activeWallet.source })];
+  if (activeWallet.path) lines.push(t('secret_path', { path: activeWallet.path }));
+  lines.push(t('secret_wif', { wif: activeWallet.wif }));
+  if (activeWallet.source === 'mnemonic') {
+    lines.push(t('secret_mnemonic', { mnemonic: activeWallet.secret }));
+  }
+  $('secret-box').textContent = lines.join('\n');
 }
 
 function renderWalletView() {
@@ -154,13 +199,13 @@ function renderWalletView() {
   $('tx-preview').classList.add('hidden');
   setText('send-error', '');
   setText('send-success', '');
+  renderBalanceMeta();
 }
 
 async function refreshUtxos() {
   if (!activeWallet) return;
   const apiBase = getApiBase();
-  const net = getNetwork(NETWORK_ID);
-  setText('wallet-status', 'UTXO を取得中...');
+  setText('wallet-status', t('msg_utxo_loading'));
   try {
     const res = await fetch(`${apiBase}/api/utxos/${encodeURIComponent(activeWallet.address)}`);
     if (!res.ok) {
@@ -169,33 +214,23 @@ async function refreshUtxos() {
     }
     const data = await res.json();
     currentUtxos = Array.isArray(data.utxos) ? data.utxos : [];
+    lastBlockHeight = data.blockHeight ?? '-';
+    hasFetchedUtxos = true;
 
-    const { spendable, immature } = partitionUtxosByMaturity(currentUtxos, NETWORK_ID);
-    const spendableSat = spendable.reduce((sum, u) => sum + BigInt(u.satoshis || 0), 0n);
-    const immatureSat = immature.reduce((sum, u) => sum + BigInt(u.satoshis || 0), 0n);
-
-    setText('balance-ktxc', satToKtxc(spendableSat));
-    const immatureText = immature.length > 0
-      ? ` / 未確認・未成熟: ${satToKtxc(immatureSat)} KTXC (${immature.length}件)`
-      : '';
-    setText(
-      'balance-meta',
-      `送金可能UTXO: ${spendable.length}件${immatureText} / 最新ブロック: ${data.blockHeight ?? '-'}`
-    );
+    renderBalanceMeta();
     renderUtxoList(currentUtxos);
-    setText('wallet-status', `更新完了 (${new Date().toLocaleTimeString()})`);
+    setText('wallet-status', t('msg_utxo_updated', { time: new Date().toLocaleTimeString() }));
   } catch (err) {
-    setText('wallet-status', `取得エラー: ${err.message}`);
-    $('utxo-list').textContent = 'API 接続待ちです（ukkey3-explorer への /api/utxos 反映後に利用可能になります）。';
+    setText('wallet-status', t('msg_utxo_error', { error: err.message }));
+    $('utxo-list').textContent = t('utxo_api_waiting');
   }
 }
 
 function renderUtxoList(utxos) {
   const container = $('utxo-list');
-  const net = getNetwork(NETWORK_ID);
   container.innerHTML = '';
   if (!utxos.length) {
-    container.textContent = 'UTXO はありません。';
+    container.textContent = hasFetchedUtxos ? t('utxo_none') : t('utxo_not_fetched');
     return;
   }
   const sorted = [...utxos].sort((a, b) => (a.confirmations ?? 0) - (b.confirmations ?? 0));
@@ -204,19 +239,40 @@ function renderUtxoList(utxos) {
     const isBlocked = !isUtxoSpendable(u, NETWORK_ID);
     const item = document.createElement('div');
     item.className = isBlocked ? 'utxo-item immature' : 'utxo-item';
-    const badge = isBlocked ? (u.coinbase === false ? ' [未確認]' : ' [未成熟]') : '';
+    const badge = isBlocked
+      ? (u.coinbase === false ? t('utxo_badge_unconfirmed') : t('utxo_badge_immature'))
+      : '';
     item.textContent = `${u.txid.slice(0, 12)}...:${u.vout} | ${satToKtxc(u.satoshis)} KTXC | ${u.confirmations ?? '?'} conf${badge}`;
     container.appendChild(item);
   }
   if (sorted.length > limit) {
     const more = document.createElement('div');
     more.className = 'status-text';
-    more.textContent = `ほか ${sorted.length - limit} 件（新しい順に表示中）`;
+    more.textContent = t('utxo_more', { count: sorted.length - limit });
     container.appendChild(more);
   }
 }
 
+function refreshDynamicLanguageViews() {
+  if (activeWallet) {
+    renderBalanceMeta();
+    renderUtxoList(currentUtxos);
+    renderTxPreview();
+    if (!$('secret-box').classList.contains('hidden')) {
+      renderSecretBox();
+    }
+  }
+}
+
 function bindEvents() {
+  // Language toggle (matches kotaxd.ukkey3.space)
+  document.querySelectorAll('[data-set-lang]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      setLang(btn.getAttribute('data-set-lang'));
+      refreshDynamicLanguageViews();
+    });
+  });
+
   // Setup tabs
   document.querySelectorAll('.tab-btn').forEach((btn) => {
     btn.addEventListener('click', () => {
@@ -243,9 +299,9 @@ function bindEvents() {
     if (!mnemonic) return;
     try {
       await navigator.clipboard.writeText(mnemonic);
-      setText('create-copy-status', 'ニーモニックをクリップボードにコピーしました。');
+      setText('create-copy-status', t('msg_mnemonic_copied'));
     } catch {
-      setText('create-copy-status', 'コピーに失敗しました。手動で選択してください。');
+      setText('create-copy-status', t('msg_copy_failed'));
     }
   });
 
@@ -258,11 +314,11 @@ function bindEvents() {
       let secret;
       if (activeTab === 'create') {
         secret = $('create-mnemonic-out').value.trim();
-        if (!secret) throw new Error('先にニーモニックを生成してください。');
+        if (!secret) throw new Error(t('err_generate_first'));
         derived = deriveFromMnemonic(secret, { networkId: NETWORK_ID, index: 0 });
       } else if (activeTab === 'mnemonic') {
         secret = $('import-mnemonic').value.trim().replace(/\s+/g, ' ');
-        if (!isValidMnemonic(secret)) throw new Error('有効な BIP39 ニーモニックを入力してください。');
+        if (!isValidMnemonic(secret)) throw new Error(t('err_invalid_mnemonic'));
         derived = deriveFromMnemonic(secret, { networkId: NETWORK_ID, index: 0 });
       } else {
         secret = $('import-wif').value.trim();
@@ -279,6 +335,9 @@ function bindEvents() {
         password
       );
       activeWallet = { ...derived, secret };
+      currentUtxos = [];
+      lastBlockHeight = null;
+      hasFetchedUtxos = false;
       $('setup-password').value = '';
       renderWalletView();
       refreshUtxos();
@@ -297,6 +356,9 @@ function bindEvents() {
           ? importFromWif(payload.secret, NETWORK_ID)
           : deriveFromMnemonic(payload.secret, { networkId: NETWORK_ID, index: 0 });
       activeWallet = { ...derived, secret: payload.secret };
+      currentUtxos = [];
+      lastBlockHeight = null;
+      hasFetchedUtxos = false;
       $('unlock-password').value = '';
       renderWalletView();
       refreshUtxos();
@@ -307,11 +369,14 @@ function bindEvents() {
 
   // Reset vault
   $('btn-reset-vault').addEventListener('click', () => {
-    if (!confirm('保存されている暗号化ウォレットを削除します。バックアップは手元にありますか？')) {
+    if (!confirm(t('msg_confirm_reset'))) {
       return;
     }
     clearVault();
     activeWallet = null;
+    currentUtxos = [];
+    lastBlockHeight = null;
+    hasFetchedUtxos = false;
     showView('view-setup');
   });
 
@@ -320,6 +385,8 @@ function bindEvents() {
     stopQrScanner();
     activeWallet = null;
     currentUtxos = [];
+    lastBlockHeight = null;
+    hasFetchedUtxos = false;
     pendingTx = null;
     const meta = getSavedVaultMeta();
     setText('locked-address', meta?.address || '-');
@@ -331,9 +398,9 @@ function bindEvents() {
     if (!activeWallet) return;
     try {
       await navigator.clipboard.writeText(activeWallet.address);
-      setText('wallet-status', 'アドレスをコピーしました。');
+      setText('wallet-status', t('msg_addr_copied'));
     } catch {
-      setText('wallet-status', 'コピーに失敗しました。手動で選択してください。');
+      setText('wallet-status', t('msg_copy_failed'));
     }
   });
 
@@ -352,7 +419,7 @@ function bindEvents() {
       });
       box.classList.remove('hidden');
     } catch (err) {
-      setText('wallet-status', `QR 生成エラー: ${err.message}`);
+      setText('wallet-status', t('err_qr_gen', { error: err.message }));
     }
   });
 
@@ -375,10 +442,10 @@ function bindEvents() {
       const toAddress = $('send-to').value.trim();
       const amountStr = $('send-amount').value.trim();
       if (!isValidAddress(toAddress, NETWORK_ID)) {
-        throw new Error('送金先アドレスが不正です（KotaX Mainnet）。');
+        throw new Error(t('err_invalid_to_addr'));
       }
       if (!currentUtxos.length) {
-        throw new Error('利用可能な UTXO がありません。先に更新してください。');
+        throw new Error(t('err_no_utxos'));
       }
       const amountSat = ktxcToSat(amountStr);
       const built = buildAndSignP2pkhTx({
@@ -393,13 +460,7 @@ function bindEvents() {
 
       pendingTx = built;
       $('btn-broadcast-tx').disabled = false;
-      $('tx-preview').classList.remove('hidden');
-      $('tx-preview').textContent =
-        `TXID: ${built.txid}\n` +
-        `送金額: ${satToKtxc(built.amountSat)} KTXC\n` +
-        `手数料: ${satToKtxc(built.feeSat)} KTXC (${built.sizeBytes} bytes)\n` +
-        `お釣り: ${satToKtxc(built.changeSat)} KTXC\n` +
-        `入力数: ${built.inputs.length}`;
+      renderTxPreview();
     } catch (err) {
       setText('send-error', err.message);
     }
@@ -423,11 +484,11 @@ function bindEvents() {
       if (!res.ok || !body.txid) {
         throw new Error(body.detail || body.error || `HTTP ${res.status}`);
       }
-      setText('send-success', `送信完了！ TXID: ${body.txid}`);
+      setText('send-success', t('msg_tx_sent', { txid: body.txid }));
       pendingTx = null;
       refreshUtxos();
     } catch (err) {
-      setText('send-error', `ブロードキャスト失敗: ${err.message}`);
+      setText('send-error', t('err_broadcast_failed', { error: err.message }));
       $('btn-broadcast-tx').disabled = false;
     }
   });
@@ -436,12 +497,12 @@ function bindEvents() {
   $('btn-save-api').addEventListener('click', () => {
     const val = $('api-base').value.trim().replace(/\/+$/, '');
     if (!val.startsWith('http://') && !val.startsWith('https://')) {
-      setText('wallet-status', '有効な URL を入力してください。');
+      setText('wallet-status', t('msg_api_invalid'));
       return;
     }
     localStorage.setItem(API_BASE_KEY, val);
     $('link-explorer').href = `${val}/address/${activeWallet.address}`;
-    setText('wallet-status', 'API URL を保存しました。');
+    setText('wallet-status', t('msg_api_saved'));
   });
 
   // Reveal backup secret
@@ -455,11 +516,7 @@ function bindEvents() {
       box.textContent = '';
       return;
     }
-    box.textContent =
-      `ソース: ${activeWallet.source}\n` +
-      (activeWallet.path ? `導出パス: ${activeWallet.path}\n` : '') +
-      `WIF: ${activeWallet.wif}\n` +
-      (activeWallet.source === 'mnemonic' ? `ニーモニック:\n${activeWallet.secret}` : '');
+    renderSecretBox();
     box.classList.remove('hidden');
     actions.classList.remove('hidden');
     $('btn-copy-backup-mnemonic').classList.toggle('hidden', activeWallet.source !== 'mnemonic');
@@ -470,9 +527,9 @@ function bindEvents() {
     if (!activeWallet) return;
     try {
       await navigator.clipboard.writeText(activeWallet.wif);
-      setText('wallet-status', 'WIF（プライベートキー）をコピーしました。');
+      setText('wallet-status', t('msg_wif_copied'));
     } catch {
-      setText('wallet-status', 'コピーに失敗しました。手動で選択してください。');
+      setText('wallet-status', t('msg_copy_failed'));
     }
   });
 
@@ -481,9 +538,9 @@ function bindEvents() {
     if (!activeWallet || activeWallet.source !== 'mnemonic') return;
     try {
       await navigator.clipboard.writeText(activeWallet.secret);
-      setText('wallet-status', 'ニーモニックをコピーしました。');
+      setText('wallet-status', t('msg_mnemonic_copied'));
     } catch {
-      setText('wallet-status', 'コピーに失敗しました。手動で選択してください。');
+      setText('wallet-status', t('msg_copy_failed'));
     }
   });
 }
@@ -494,6 +551,8 @@ function init() {
     versionEl.textContent = `v${__APP_VERSION__}`;
   }
   bindEvents();
+  setLang(getLang());
+
   if (hasSavedVault()) {
     const meta = getSavedVaultMeta();
     setText('locked-address', meta?.address || '-');

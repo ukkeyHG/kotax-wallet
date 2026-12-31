@@ -1,4 +1,4 @@
-const CACHE_NAME = 'kotax-wallet-shell-v2';
+const CACHE_NAME = 'kotax-wallet-shell-v3';
 const SHELL_ASSETS = ['./', './index.html', './manifest.json', './kotax-icon.png'];
 
 self.addEventListener('install', (event) => {
